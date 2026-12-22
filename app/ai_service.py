@@ -11,9 +11,11 @@ async def chat(message:str,history:list[dict]):
             messages.append({"role":item["role"],"content":item["content"][:6000]})
     messages.append({"role":"user","content":message[:6000]})
     try:
-        async with httpx.AsyncClient(timeout=45) as client:
-            response=await client.post(settings.ai_base_url.rstrip("/")+"/chat/completions",headers={"Authorization":"Bearer "+settings.ai_api_key},json={"model":settings.ai_model,"messages":messages,"temperature":0.2})
+        async with httpx.AsyncClient(timeout=45,follow_redirects=False) as client:
+            response=await client.post(settings.ai_base_url.rstrip("/")+"/chat/completions",headers={"Authorization":"Bearer "+settings.ai_api_key},json={"model":settings.ai_model,"messages":messages,"max_completion_tokens":2048})
             response.raise_for_status()
-            return {"reply":response.json()["choices"][0]["message"]["content"]}
+            reply=response.json()["choices"][0]["message"]["content"]
+            if not isinstance(reply,str): raise ValueError("Invalid reply")
+            return {"reply":reply}
     except httpx.HTTPStatusError as exc:raise HTTPException(502,"AI provider rejected the request") from exc
     except (httpx.HTTPError,KeyError,IndexError,ValueError) as exc:raise HTTPException(502,"AI provider unavailable") from exc

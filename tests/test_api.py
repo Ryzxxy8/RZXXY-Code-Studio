@@ -3,6 +3,14 @@ from app.main import app
 from app.config import settings
 from app.db import init_db
 
+class TestClient(TestClient):
+    def request(self, method, url, **kwargs):
+        if method.upper() not in ("GET","HEAD","OPTIONS"):
+            token=super().request("GET","/api/csrf").json()["token"]
+            kwargs.setdefault("headers",{})["X-CSRF-Token"]=token
+        return super().request(method,url,**kwargs)
+
+
 def test_health():
     with TestClient(app) as c:
         assert c.get("/api/health").json()["status"] == "ok"
