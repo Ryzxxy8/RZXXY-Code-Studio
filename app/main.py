@@ -28,6 +28,8 @@ from app.recovery import router as recovery_router
 app.include_router(recovery_router)
 from app.mfa import router as mfa_router, require_factor
 app.include_router(mfa_router)
+from app.execution import router as execution_router
+app.include_router(execution_router)
 app.mount("/static",StaticFiles(directory=static),name="static")
 
 @app.middleware("http")
@@ -46,7 +48,7 @@ async def protect(request:Request, call_next):
                 return JSONResponse({"detail":"CSRF token required"},403)
     from app.limits import consume, audit
     path=request.url.path
-    limits={"/api/auth/mfa/setup":5,"/api/auth/mfa/enable":5,"/api/auth/mfa/disable":5,"/api/auth/verify/request":3,"/api/auth/verify/confirm":10,"/api/auth/reset/request":3,"/api/auth/reset/confirm":10,"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
+    limits={"/api/execution/run":10,"/api/auth/mfa/setup":5,"/api/auth/mfa/enable":5,"/api/auth/mfa/disable":5,"/api/auth/verify/request":3,"/api/auth/verify/confirm":10,"/api/auth/reset/request":3,"/api/auth/reset/confirm":10,"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
     limited=request.method not in ("GET","HEAD","OPTIONS") and path in limits
     if limited:
         peer=request.client.host if request.client else "unknown"

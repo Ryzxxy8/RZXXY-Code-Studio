@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     smtp_from:str=""
     smtp_user:str=""
     smtp_password:str=""
+    worker_url:str=""
+    worker_token:str=""
     production:bool=False
     public_origin:str=""
     @property
