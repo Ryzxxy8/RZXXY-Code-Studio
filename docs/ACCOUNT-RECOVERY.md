@@ -1,0 +1,2 @@
+# Account recovery
+Configure RZXXY_SMTP_HOST, RZXXY_SMTP_PORT (465), RZXXY_SMTP_FROM, RZXXY_SMTP_USER and RZXXY_SMTP_PASSWORD outside git. TLS SMTP sends 15-minute one-use tokens. API endpoints under /api/auth: verify/request, verify/confirm, reset/request, reset/confirm. Email verification is informational, not yet enforced. Reset revokes sessions. UI, asynchronous delivery (to reduce timing enumeration), per-account throttling, MFA and live SMTP tests remain pending. Do not publicly deploy yet.

@@ -16,10 +16,14 @@ async def lifespan(app: FastAPI):
     if settings.production and (not settings.cookie_secure or not settings.public_origin or len(settings.session_secret)<32 or not settings.session_secret_configured):
         raise RuntimeError('Production requires HTTPS origin, secure cookies and configured session secret')
     init_db()
+    from app.recovery import init_recovery
+    init_recovery()
     yield
 
 app=FastAPI(title="RZXXY Code Studio Pro",version="0.4.0",lifespan=lifespan)
 static=__import__("pathlib").Path(__file__).parent/"static"
+from app.recovery import router as recovery_router
+app.include_router(recovery_router)
 app.mount("/static",StaticFiles(directory=static),name="static")
 
 @app.middleware("http")
@@ -38,7 +42,7 @@ async def protect(request:Request, call_next):
                 return JSONResponse({"detail":"CSRF token required"},403)
     from app.limits import consume, audit
     path=request.url.path
-    limits={"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
+    limits={"/api/auth/verify/request":3,"/api/auth/verify/confirm":10,"/api/auth/reset/request":3,"/api/auth/reset/confirm":10,"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
     limited=request.method not in ("GET","HEAD","OPTIONS") and path in limits
     if limited:
         peer=request.client.host if request.client else "unknown"
@@ -100,7 +104,10 @@ def logout(response:Response,request:Request):
     return {"logged_out":True}
 
 @app.get("/api/me")
-def me(account:dict=Depends(user)): return {"user":account}
+def me(account:dict=Depends(user)):
+    with connect() as db:
+        verified=db.execute("SELECT 1 FROM verified_emails WHERE user_id=? AND email=?",(account["id"],account["email"])).fetchone()
+    return {"user":{**account,"email_verified":bool(verified)}}
 
 @app.get("/api/projects")
 def projects(account:dict=Depends(user)): return {"projects":project_service.list_projects(account["id"])}
@@ -153,6 +160,8 @@ def update_account(data:AccountUpdate,request:Request,response:Response,account:
                 raise HTTPException(403,"Incorrect password")
             db.execute("UPDATE users SET email=?,password_hash=? WHERE id=?",(email,hash_password(data.new_password) if data.new_password else row["password_hash"],account["id"]))
             db.execute("DELETE FROM sessions WHERE user_id=?",(account["id"],))
+            db.execute("DELETE FROM recovery_tokens WHERE user_id=?",(account["id"],))
+            db.execute("DELETE FROM verified_emails WHERE user_id=? AND email<>?",(account["id"],email))
     except sqlite3.IntegrityError:
         raise HTTPException(409,"Email already in use")
     response.delete_cookie("rzxxy_session",path="/")

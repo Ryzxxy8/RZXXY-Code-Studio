@@ -3,6 +3,11 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config=SettingsConfigDict(env_prefix="RZXXY_",env_file=".env",extra="ignore")
+    smtp_host:str=""
+    smtp_port:int=465
+    smtp_from:str=""
+    smtp_user:str=""
+    smtp_password:str=""
     production:bool=False
     public_origin:str=""
     @property
