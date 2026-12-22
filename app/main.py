@@ -18,12 +18,16 @@ async def lifespan(app: FastAPI):
     init_db()
     from app.recovery import init_recovery
     init_recovery()
+    from app.mfa import init_mfa
+    init_mfa()
     yield
 
 app=FastAPI(title="RZXXY Code Studio Pro",version="0.4.0",lifespan=lifespan)
 static=__import__("pathlib").Path(__file__).parent/"static"
 from app.recovery import router as recovery_router
 app.include_router(recovery_router)
+from app.mfa import router as mfa_router, require_factor
+app.include_router(mfa_router)
 app.mount("/static",StaticFiles(directory=static),name="static")
 
 @app.middleware("http")
@@ -42,7 +46,7 @@ async def protect(request:Request, call_next):
                 return JSONResponse({"detail":"CSRF token required"},403)
     from app.limits import consume, audit
     path=request.url.path
-    limits={"/api/auth/verify/request":3,"/api/auth/verify/confirm":10,"/api/auth/reset/request":3,"/api/auth/reset/confirm":10,"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
+    limits={"/api/auth/mfa/setup":5,"/api/auth/mfa/enable":5,"/api/auth/mfa/disable":5,"/api/auth/verify/request":3,"/api/auth/verify/confirm":10,"/api/auth/reset/request":3,"/api/auth/reset/confirm":10,"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
     limited=request.method not in ("GET","HEAD","OPTIONS") and path in limits
     if limited:
         peer=request.client.host if request.client else "unknown"
@@ -91,8 +95,11 @@ def register(data:RegisterRequest,response:Response):
 
 @app.post("/api/auth/login")
 def login(data:LoginRequest,response:Response):
-    with connect() as db: row=db.execute("SELECT id,email,password_hash FROM users WHERE email=?",(data.email.strip().lower(),)).fetchone()
-    if row is None or not verify_password(data.password,row["password_hash"]): raise HTTPException(401,"Invalid email or password")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT id,email,password_hash FROM users WHERE email=?",(data.email.strip().lower(),)).fetchone()
+        if row is None or not verify_password(data.password,row["password_hash"]): raise HTTPException(401,"Invalid email or password")
+        require_factor(db,row["id"],data.code)
     response.set_cookie("rzxxy_session",issue_session(row["id"]),httponly=True,secure=settings.cookie_secure,samesite="strict",max_age=settings.session_ttl_hours*3600,path="/")
     return {"user":{"id":row["id"],"email":row["email"]}}
 
@@ -107,7 +114,8 @@ def logout(response:Response,request:Request):
 def me(account:dict=Depends(user)):
     with connect() as db:
         verified=db.execute("SELECT 1 FROM verified_emails WHERE user_id=? AND email=?",(account["id"],account["email"])).fetchone()
-    return {"user":{**account,"email_verified":bool(verified)}}
+        enabled=db.execute("SELECT 1 FROM mfa WHERE user_id=? AND enabled=1",(account["id"],)).fetchone()
+    return {"user":{**account,"email_verified":bool(verified),"mfa_enabled":bool(enabled)}}
 
 @app.get("/api/projects")
 def projects(account:dict=Depends(user)): return {"projects":project_service.list_projects(account["id"])}
@@ -158,6 +166,7 @@ def update_account(data:AccountUpdate,request:Request,response:Response,account:
             row=db.execute("SELECT password_hash FROM users WHERE id=?",(account["id"],)).fetchone()
             if not verify_password(data.current_password,row["password_hash"]):
                 raise HTTPException(403,"Incorrect password")
+            require_factor(db,account["id"],data.code)
             db.execute("UPDATE users SET email=?,password_hash=? WHERE id=?",(email,hash_password(data.new_password) if data.new_password else row["password_hash"],account["id"]))
             db.execute("DELETE FROM sessions WHERE user_id=?",(account["id"],))
             db.execute("DELETE FROM recovery_tokens WHERE user_id=?",(account["id"],))

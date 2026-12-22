@@ -1,0 +1,2 @@
+# MFA development
+TOTP SHA1 six digits, 30 seconds, one-step tolerance and replay protection. Ten hashed one-use recovery codes. Manual authenticator key enrollment; no external QR service. Enabling/disabling revokes sessions. Password reset does not disable MFA. TOTP secrets currently stored in SQLite without application-level encryption: encrypt with managed key before production. Add browser tests, per-account throttling, recovery-code regeneration and security review. SMTP credentials required for email UI.

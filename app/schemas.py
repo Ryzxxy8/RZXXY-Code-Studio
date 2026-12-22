@@ -8,6 +8,7 @@ class RegisterRequest(BaseModel):
     email:str=Field(min_length=5,max_length=254)
     password:str=Field(min_length=12,max_length=128)
 class LoginRequest(BaseModel):
+    code:str=Field(default='',max_length=128)
     email:str=Field(min_length=5,max_length=254)
     password:str=Field(min_length=1,max_length=128)
 class ProjectCreate(BaseModel):
@@ -21,6 +22,7 @@ class AIChatRequest(BaseModel):
     history:list[dict]=Field(default_factory=list,max_length=12)
 
 class AccountUpdate(BaseModel):
+    code:str=Field(default='',max_length=128)
     email:str=Field(min_length=5,max_length=254)
     current_password:str=Field(min_length=1,max_length=128)
     new_password:str|None=Field(default=None,min_length=12,max_length=128)
