@@ -18,7 +18,7 @@ async def lifespan(app: FastAPI):
     init_db()
     yield
 
-app=FastAPI(title="RZXXY Code Studio Pro",version="0.3.0",lifespan=lifespan)
+app=FastAPI(title="RZXXY Code Studio Pro",version="0.4.0",lifespan=lifespan)
 static=__import__("pathlib").Path(__file__).parent/"static"
 app.mount("/static",StaticFiles(directory=static),name="static")
 
@@ -36,7 +36,18 @@ async def protect(request:Request, call_next):
             supplied=request.headers.get("x-csrf-token","")
             if not token or not hmac.compare_digest(token,supplied):
                 return JSONResponse({"detail":"CSRF token required"},403)
+    from app.limits import consume, audit
+    path=request.url.path
+    limits={"/api/auth/login":10,"/api/auth/register":5,"/api/run":10,"/api/ai/chat":20,"/api/me":10}
+    limited=request.method not in ("GET","HEAD","OPTIONS") and path in limits
+    if limited:
+        peer=request.client.host if request.client else "unknown"
+        if not consume(path+":"+peer,limits[path]):
+            audit(path,429)
+            return JSONResponse({"detail":"Rate limit exceeded"},429,headers={"Retry-After":"60"})
     response=await call_next(request)
+    if limited and path.startswith("/api/auth/"):
+        audit(path,response.status_code)
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["X-Frame-Options"]="DENY"
     response.headers["Referrer-Policy"]="no-referrer"
@@ -56,7 +67,7 @@ def user(request:Request): return current_user(request)
 def home(): return FileResponse(static/"index.html")
 
 @app.get("/api/health")
-def health(): return {"status":"ok","service":"RZXXY Code Studio Pro","version":"0.3.0"}
+def health(): return {"status":"ok","service":"RZXXY Code Studio Pro","version":"0.4.0"}
 
 @app.post("/api/auth/register",status_code=201)
 def register(data:RegisterRequest,response:Response):
