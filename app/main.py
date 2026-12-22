@@ -1,23 +1,54 @@
 from contextlib import asynccontextmanager
-import ast, re
+import ast, re, hmac, secrets
+from fastapi.responses import JSONResponse
 from fastapi import FastAPI, HTTPException, Request, Response, Depends
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.db import init_db, connect
-from app.schemas import RegisterRequest, LoginRequest, ProjectCreate, ProjectFileWrite, AIChatRequest, RunRequest
+from app.schemas import AccountUpdate, RegisterRequest, LoginRequest, ProjectCreate, ProjectFileWrite, AIChatRequest, RunRequest
 from app.security import hash_password, verify_password, issue_session, current_user
 from app import project_service, ai_service
 from app.services.runner import run_python, RunnerUnavailable
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.production and (not settings.cookie_secure or not settings.public_origin or len(settings.session_secret)<32 or not settings.session_secret_configured):
+        raise RuntimeError('Production requires HTTPS origin, secure cookies and configured session secret')
     init_db()
     yield
 
 app=FastAPI(title="RZXXY Code Studio Pro",version="0.3.0",lifespan=lifespan)
 static=__import__("pathlib").Path(__file__).parent/"static"
 app.mount("/static",StaticFiles(directory=static),name="static")
+
+@app.middleware("http")
+async def protect(request:Request, call_next):
+    if request.method not in ("GET","HEAD","OPTIONS"):
+        origin=request.headers.get("origin")
+        expected=settings.public_origin or str(request.base_url).rstrip("/")
+        if origin and origin != expected:
+            return JSONResponse({"detail":"Origin rejected"},403)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail":"Cross-site request rejected"},403)
+        if request.cookies.get("rzxxy_session") or settings.production:
+            token=request.cookies.get("rzxxy_csrf","")
+            supplied=request.headers.get("x-csrf-token","")
+            if not token or not hmac.compare_digest(token,supplied):
+                return JSONResponse({"detail":"CSRF token required"},403)
+    response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["Referrer-Policy"]="no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"]="no-store"
+    return response
+
+@app.get("/api/csrf")
+def csrf(response:Response):
+    token=secrets.token_urlsafe(32)
+    response.set_cookie("rzxxy_csrf",token,secure=settings.cookie_secure,samesite="strict",path="/")
+    return {"token":token}
 
 def user(request:Request): return current_user(request)
 
@@ -51,7 +82,9 @@ def login(data:LoginRequest,response:Response):
     return {"user":{"id":row["id"],"email":row["email"]}}
 
 @app.post("/api/auth/logout")
-def logout(response:Response):
+def logout(response:Response,request:Request):
+    from app.security import revoke_session
+    revoke_session(request.cookies.get("rzxxy_session",""))
     response.delete_cookie("rzxxy_session",path="/",httponly=True,secure=settings.cookie_secure,samesite="strict")
     return {"logged_out":True}
 
@@ -94,3 +127,22 @@ def run_code(data:RunRequest,account:dict=Depends(user)):
 @app.post("/api/ai/chat")
 async def ai_chat(data:AIChatRequest,account:dict=Depends(user)):
     return await ai_service.chat(data.message,data.history)
+
+@app.patch("/api/me")
+def update_account(data:AccountUpdate,request:Request,response:Response,account:dict=Depends(user)):
+    from app.security import revoke_user_sessions
+    email=data.email.strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
+        raise HTTPException(422,"Invalid email")
+    import sqlite3
+    try:
+        with connect() as db:
+            row=db.execute("SELECT password_hash FROM users WHERE id=?",(account["id"],)).fetchone()
+            if not verify_password(data.current_password,row["password_hash"]):
+                raise HTTPException(403,"Incorrect password")
+            db.execute("UPDATE users SET email=?,password_hash=? WHERE id=?",(email,hash_password(data.new_password) if data.new_password else row["password_hash"],account["id"]))
+            db.execute("DELETE FROM sessions WHERE user_id=?",(account["id"],))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,"Email already in use")
+    response.delete_cookie("rzxxy_session",path="/")
+    return {"reauthenticate":True}

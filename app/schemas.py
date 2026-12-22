@@ -19,3 +19,8 @@ class ProjectFileWrite(BaseModel):
 class AIChatRequest(BaseModel):
     message:str=Field(min_length=1,max_length=6000)
     history:list[dict]=Field(default_factory=list,max_length=12)
+
+class AccountUpdate(BaseModel):
+    email:str=Field(min_length=5,max_length=254)
+    current_password:str=Field(min_length=1,max_length=128)
+    new_password:str|None=Field(default=None,min_length=12,max_length=128)

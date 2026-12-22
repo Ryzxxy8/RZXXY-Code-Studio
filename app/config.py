@@ -3,6 +3,11 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config=SettingsConfigDict(env_prefix="RZXXY_",env_file=".env",extra="ignore")
+    production:bool=False
+    public_origin:str=""
+    @property
+    def session_secret_configured(self)->bool:
+        return "session_secret" in self.model_fields_set
     workspace:str="./workspace"
     database_path:str="./data/rzxxy.db"
     session_secret:str=secrets.token_urlsafe(48)
