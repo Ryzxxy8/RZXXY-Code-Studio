@@ -1,10 +1,8 @@
-import httpx
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.config import settings
 from app.security import current_user
-from app.limits import consume
 
 router=APIRouter(prefix="/api/execution")
 class Job(BaseModel):
@@ -26,20 +24,9 @@ def worker_configured():
 
 @router.get("/profiles")
 def profiles(account=Depends(current_user)):
-    return {"profiles":["standard","math"],"enabled":not settings.production and worker_configured()}
+    return {"profiles":["standard","math"],"enabled":False}
 
 @router.post("/run")
 def execute(job:Job,account=Depends(current_user)):
-    if settings.production:
-        raise HTTPException(503,"Production execution requires a verified microVM backend")
-    if not consume("execution:user:"+str(account["id"]),10):
-        raise HTTPException(429,"Execution quota exceeded")
-    if not worker_configured():
-        raise HTTPException(503,"Dedicated worker not configured")
-    try:
-        with httpx.Client(timeout=45,follow_redirects=False,trust_env=False) as client:
-            r=client.post(settings.worker_url.rstrip("/")+"/run",json=job.model_dump(),headers={"Authorization":"Bearer "+settings.worker_token})
-            r.raise_for_status()
-            return r.json()
-    except (httpx.HTTPError,ValueError):
-        raise HTTPException(503,"Execution worker unavailable")
+    # No public execution until explicit release security approval and code review.
+    raise HTTPException(503,"Public execution disabled")

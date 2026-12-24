@@ -9,7 +9,6 @@ from app.db import init_db, connect
 from app.schemas import AccountUpdate, RegisterRequest, LoginRequest, ProjectCreate, ProjectFileWrite, AIChatRequest, RunRequest
 from app.security import hash_password, verify_password, issue_session, current_user
 from app import project_service, ai_service
-from app.services.runner import run_python, RunnerUnavailable
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -156,8 +155,7 @@ def check_code(data:RunRequest,account:dict=Depends(user)):
 
 @app.post("/api/run")
 def run_code(data:RunRequest,account:dict=Depends(user)):
-    try:return run_python(data.code)
-    except RunnerUnavailable as exc:raise HTTPException(503,str(exc))
+    raise HTTPException(503,"Public execution disabled")
 
 @app.post("/api/ai/chat")
 async def ai_chat(data:AIChatRequest,account:dict=Depends(user)):
