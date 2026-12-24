@@ -165,6 +165,7 @@ def update_account(data:AccountUpdate,request:Request,response:Response,account:
     import sqlite3
     try:
         with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT password_hash FROM users WHERE id=?",(account["id"],)).fetchone()
             if not verify_password(data.current_password,row["password_hash"]):
                 raise HTTPException(403,"Incorrect password")
