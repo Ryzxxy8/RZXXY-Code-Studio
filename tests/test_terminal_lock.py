@@ -84,12 +84,33 @@ def test_duplicate_origin_headers_denied_before_auth(monkeypatch, origins):
     def unexpected_auth(socket):
         pytest.fail("Duplicate origins reached authentication")
     monkeypatch.setattr(terminal, "current_user", unexpected_auth)
-    with pytest.raises(WebSocketDisconnect) as exc:
-        with client.websocket_connect("/api/terminal/ws", headers=[
-            ("origin", origin) for origin in origins
-        ]):
-            pytest.fail("Socket accepted")
-    assert exc.value.code == 1008
+    import asyncio
+
+    messages = []
+    scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "scheme": "wss",
+        "path": "/api/terminal/ws",
+        "raw_path": b"/api/terminal/ws",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"origin", origin.encode("ascii")) for origin in origins],
+        "client": ("127.0.0.1", 12345),
+        "server": ("studio.example.invalid", 443),
+        "subprotocols": [],
+    }
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        messages.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    assert len(messages) == 1
+    assert messages[0]["type"] == "websocket.close"
+    assert messages[0]["code"] == 1008
 
 
 @pytest.mark.parametrize("configured", [
