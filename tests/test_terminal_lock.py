@@ -71,3 +71,90 @@ def test_unconfigured_origin_fails_closed(monkeypatch):
         }):
             pytest.fail("Socket accepted")
     assert exc.value.code == 1008
+
+
+@pytest.mark.parametrize("origins", [
+    ["https://studio.example.invalid", "https://studio.example.invalid"],
+    ["https://studio.example.invalid", "https://other.example.invalid"],
+    ["https://other.example.invalid", "https://studio.example.invalid"],
+])
+def test_duplicate_origin_headers_denied_before_auth(monkeypatch, origins):
+    from app import terminal
+    monkeypatch.setattr(terminal.settings, "public_origin", "https://studio.example.invalid")
+    def unexpected_auth(socket):
+        pytest.fail("Duplicate origins reached authentication")
+    monkeypatch.setattr(terminal, "current_user", unexpected_auth)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/terminal/ws", headers=[
+            ("origin", origin) for origin in origins
+        ]):
+            pytest.fail("Socket accepted")
+    assert exc.value.code == 1008
+
+
+@pytest.mark.parametrize("configured", [
+    "ftp://studio.example.invalid", "https://", "https://studio.example.invalid/",
+    "https://studio.example.invalid/path", "https://studio.example.invalid?q=dummy",
+    "https://studio.example.invalid#dummy", "https://dummy@studio.example.invalid",
+    "https://studio.example.invalid:0", "https://studio.example.invalid:invalid",
+    "https://studio.example.invalid:65536", "https://[invalid",
+])
+def test_invalid_configured_origin_denied_before_auth(monkeypatch, configured):
+    from app import terminal
+    monkeypatch.setattr(terminal.settings, "public_origin", configured)
+    def unexpected_auth(socket):
+        pytest.fail("Invalid configured origin reached authentication")
+    monkeypatch.setattr(terminal, "current_user", unexpected_auth)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/terminal/ws", headers={"origin": configured}):
+            pytest.fail("Socket accepted")
+    assert exc.value.code == 1008
+
+
+@pytest.mark.parametrize("cookie", [None, "dummy-invalid-session"])
+def test_missing_or_invalid_real_session_cookie(monkeypatch, tmp_path, cookie):
+    from app import terminal
+    from app.db import init_db
+    monkeypatch.setattr(terminal.settings, "database_path", str(tmp_path / "dummy.sqlite"))
+    monkeypatch.setattr(terminal.settings, "public_origin", "https://studio.example.invalid")
+    init_db()
+    application = FastAPI()
+    application.include_router(router)
+    with TestClient(application, base_url="https://studio.example.invalid") as real_client:
+        if cookie is not None:
+            real_client.cookies.set("rzxxy_session", cookie)
+        calls = []
+        def observed_auth(socket):
+            calls.append(True)
+            return current_user(socket)
+        monkeypatch.setattr(terminal, "current_user", observed_auth)
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with real_client.websocket_connect("/api/terminal/ws", headers={
+                "origin": "https://studio.example.invalid"
+            }):
+                pytest.fail("Socket accepted")
+        assert exc.value.code == 1008
+        assert calls == [True]
+        assert real_client.get("/api/terminal/capabilities").status_code == 401
+        assert real_client.post("/api/terminal/packages", json={
+            "name": "dummy-package", "version": "1.0"
+        }).status_code == 401
+
+
+@pytest.mark.parametrize("scheme, expected_calls", [("http", 0), ("https", 1)])
+def test_production_requires_https_origin_and_keeps_execution_locked(
+        monkeypatch, scheme, expected_calls):
+    from app import terminal
+    origin = f"{scheme}://studio.example.invalid"
+    monkeypatch.setattr(terminal.settings, "production", True)
+    monkeypatch.setattr(terminal.settings, "public_origin", origin)
+    calls = []
+    def authenticate(socket):
+        calls.append(True)
+        return {"id": 1}
+    monkeypatch.setattr(terminal, "current_user", authenticate)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/terminal/ws", headers={"origin": origin}):
+            pytest.fail("Socket accepted")
+    assert exc.value.code == 1008
+    assert len(calls) == expected_calls
