@@ -4,6 +4,8 @@ on:
     branches: ['main','feat/**']
   pull_request:
     branches: ['main','feat/**']
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -61,3 +63,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/gateway_integration.sh
+
+  phase65-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/gateway_tls_integration.sh
+      - run: bash -n tests/real_kata_validation.sh
+      - run: docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check rules /etc/prometheus/worker-alerts.yml

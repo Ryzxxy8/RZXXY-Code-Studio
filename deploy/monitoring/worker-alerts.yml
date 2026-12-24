@@ -1,0 +1,29 @@
+groups:
+  - name: rzxxy-worker
+    rules:
+      - alert: RZXWorkerDown
+        expr: up{job="rzxxy-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Worker metrics unavailable
+      - alert: RZXIsolationFailure
+        expr: increase(rzxxy_worker_events_total{event=~"runtime_unavailable|cleanup_failed"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Isolation runtime or cleanup failed
+      - alert: RZXWorkerExecutionFailures
+        expr: increase(rzxxy_worker_events_total{event="execution_failed"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Worker execution failure
+      - alert: RZXWorkerBusy
+        expr: increase(rzxxy_worker_events_total{event="busy"}[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Worker capacity pressure
