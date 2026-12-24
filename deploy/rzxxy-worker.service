@@ -1,0 +1,15 @@
+[Unit]
+Description=RZXXY dedicated execution worker
+After=docker.service
+Requires=docker.service
+
+[Service]
+WorkingDirectory=/opt/rzxxy
+EnvironmentFile=/etc/rzxxy/worker.env
+ExecStart=/opt/rzxxy/.venv/bin/python -m worker.restart
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
