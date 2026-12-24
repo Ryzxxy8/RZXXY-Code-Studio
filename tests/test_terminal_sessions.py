@@ -328,3 +328,55 @@ def test_mounted_public_routes_remain_locked(monkeypatch):
     assert client.post("/api/terminal/packages", json={
         "name": "dummy-package", "version": "1.0"
     }).status_code == 503
+
+
+@pytest.mark.parametrize("context", ["owner", "other_project", "other_account",
+                                     "other_session", "expired", "revoked"])
+def test_real_cookie_and_project_ticket_never_unlock_socket(accounts, monkeypatch, context):
+    from fastapi import FastAPI
+    from app import terminal as api
+    from app.security import current_user
+
+    a = accounts
+    monkeypatch.setattr(settings, "public_origin", "https://studio.example.invalid")
+    ticket = _issue(a)
+    login, project, user_id = a.login, a.project, a.owner
+    if context == "other_project":
+        project = a.other_project
+    elif context == "other_account":
+        login, user_id = a.other_login, a.other
+    elif context == "other_session":
+        login = a.second_login
+    elif context == "expired":
+        monkeypatch.setattr(sessions.time, "time", lambda: 1000 + 24 * 3600)
+    elif context == "revoked":
+        revoke_session(login)
+
+    application = FastAPI()
+    application.include_router(api.router)
+    client = TestClient(application, base_url="https://studio.example.invalid")
+    client.cookies.set("rzxxy_session", login)
+    calls = []
+    def observed_auth(socket):
+        calls.append(True)
+        return current_user(socket)
+    monkeypatch.setattr(api, "current_user", observed_auth)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/terminal/ws", headers={
+            "origin": "https://studio.example.invalid"
+        }, params={"project_id": project}):
+            pytest.fail("Public terminal must never accept")
+    assert exc.value.code == 1008
+    assert calls == [True]
+
+    live = context not in ("expired", "revoked")
+    assert client.get("/api/terminal/capabilities").status_code == (200 if live else 401)
+    assert client.post("/api/terminal/packages", json={
+        "name": "dummy-package", "version": "1.0"
+    }).status_code == (503 if live else 401)
+    # Internal ticket validation is separate from the permanently locked socket.
+    assert sessions.consume_terminal_ticket(
+        user_id, ticket, session_token=login, project_id=project
+    ) == (context == "owner")
+    if context in ("other_project", "other_account", "other_session"):
+        assert _consume(a, ticket)
