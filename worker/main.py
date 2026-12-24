@@ -26,7 +26,7 @@ def run(job:Job,authorization:str=Header(default="")):
             if not chunk:break
             buf.extend(chunk[:max(0,12000-len(buf))])
     try:
-        cmd=["docker","run","--rm","--name",name,"--pull","never","--network","none","--ipc","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","128m","--memory-swap","128m","--cpus","0.5","--pids-limit","32","--ulimit","nofile=64:64","--ulimit","core=0:0","--user","65534:65534","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m","--log-driver","none","-i",image,"python","-I","-c","import sys,json,io; j=json.load(sys.stdin); sys.stdin=io.StringIO(j['stdin']); exec(compile(j['code'],'<user>','exec'),{'__name__':'__main__'})"]
+        cmd=["docker","run","--rm","--name",name,"--label","io.rzxxy.managed=execution","--pull","never","--network","none","--ipc","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","128m","--memory-swap","128m","--cpus","0.5","--pids-limit","32","--ulimit","nofile=64:64","--ulimit","core=0:0","--user","65534:65534","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m","--log-driver","none","-i",image,"python","-I","-c","import sys,json,io; j=json.load(sys.stdin); sys.stdin=io.StringIO(j['stdin']); exec(compile(j['code'],'<user>','exec'),{'__name__':'__main__'})"]
         proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         readers=[threading.Thread(target=drain,args=(s,b),daemon=True) for s,b in zip((proc.stdout,proc.stderr),buffers)]
         for t in readers:t.start()

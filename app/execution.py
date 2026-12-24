@@ -26,10 +26,12 @@ def worker_configured():
 
 @router.get("/profiles")
 def profiles(account=Depends(current_user)):
-    return {"profiles":["standard","math"],"enabled":worker_configured()}
+    return {"profiles":["standard","math"],"enabled":not settings.production and worker_configured()}
 
 @router.post("/run")
 def execute(job:Job,account=Depends(current_user)):
+    if settings.production:
+        raise HTTPException(503,"Production execution requires a verified microVM backend")
     if not consume("execution:user:"+str(account["id"]),10):
         raise HTTPException(429,"Execution quota exceeded")
     if not worker_configured():

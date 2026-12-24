@@ -36,3 +36,22 @@ jobs:
           docker pull python:3.12-alpine
           echo "RZXXY_IMAGE_STANDARD=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-alpine)" >> "$GITHUB_ENV"
       - run: pytest -q tests/test_live_docker.py
+
+  redis-integration:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PYTHONPATH: .
+      RZXXY_TEST_REDIS: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: pytest -q tests/test_production_security.py
