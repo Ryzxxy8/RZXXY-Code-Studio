@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     worker_url:str=""
     worker_token:str=""
     production:bool=False
+    redis_url:str=""
     public_origin:str=""
     @property
     def session_secret_configured(self)->bool:

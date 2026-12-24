@@ -15,6 +15,8 @@ from app.services.runner import run_python, RunnerUnavailable
 async def lifespan(app: FastAPI):
     if settings.production and (not settings.cookie_secure or not settings.public_origin or len(settings.session_secret)<32 or not settings.session_secret_configured):
         raise RuntimeError('Production requires HTTPS origin, secure cookies and configured session secret')
+    if settings.production and not settings.redis_url:
+        raise RuntimeError('Production requires distributed quotas')
     init_db()
     from app.recovery import init_recovery
     init_recovery()
@@ -52,7 +54,12 @@ async def protect(request:Request, call_next):
     limited=request.method not in ("GET","HEAD","OPTIONS") and path in limits
     if limited:
         peer=request.client.host if request.client else "unknown"
-        if not consume(path+":"+peer,limits[path]):
+        from starlette.concurrency import run_in_threadpool
+        try:
+            allowed=await run_in_threadpool(consume,path+":"+peer,limits[path])
+        except HTTPException as exc:
+            return JSONResponse({"detail":exc.detail},exc.status_code)
+        if not allowed:
             audit(path,429)
             return JSONResponse({"detail":"Rate limit exceeded"},429,headers={"Retry-After":"60"})
     response=await call_next(request)

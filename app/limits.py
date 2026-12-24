@@ -1,7 +1,27 @@
 import time
+import hashlib
+import redis
+from fastapi import HTTPException
+from app.config import settings
+
+LUA = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n"
+
 from app.db import connect
 
 def consume(key, limit, window=60):
+    if settings.production or settings.redis_url:
+        if not settings.redis_url:
+            raise HTTPException(503,"Distributed quota unavailable")
+        try:
+            client=redis.Redis.from_url(settings.redis_url,socket_timeout=2,socket_connect_timeout=2)
+            try:
+                digest=hashlib.sha256(key.encode()).hexdigest()
+                hits=client.eval(LUA,1,"rzxxy:quota:"+digest+":"+str(window),window)
+                return int(hits)<=limit
+            finally:
+                client.close()
+        except (redis.RedisError,ValueError):
+            raise HTTPException(503,"Distributed quota unavailable")
     now=int(time.time())
     bucket=now//window
     with connect() as db:
