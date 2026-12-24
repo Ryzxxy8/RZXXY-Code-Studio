@@ -1,7 +1,8 @@
-"""Regression coverage for terminal tickets, locked routes and sandbox policy."""
+"""Regression coverage for bound terminal tickets, locked routes and sandbox policy."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,12 +11,15 @@ from starlette.websockets import WebSocketDisconnect
 from app import terminal_sessions as sessions
 from app.config import settings
 from app.db import connect, init_db
+from app.security import issue_session, revoke_session, revoke_user_sessions
 from worker import terminal
 
 
 @pytest.fixture
 def accounts(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "terminal.sqlite"))
+    monkeypatch.setattr(settings, "session_ttl_hours", 24)
+    monkeypatch.setattr(sessions.time, "time", lambda: 1000)
     init_db()
     sessions.init_terminal_sessions()
     sessions.init_terminal_sessions()
@@ -25,62 +29,219 @@ def accounts(tmp_path, monkeypatch):
                 "INSERT INTO users(id,email,password_hash) VALUES(?,?,?)",
                 (account, f"dummy{account}@example.invalid", "not-a-real-password-hash"),
             )
-    return 1, 2
+        db.executemany("INSERT INTO projects(id,user_id,name) VALUES(?,?,?)", (
+            (11, 1, "dummy-owner-project"), (12, 1, "dummy-second-project"),
+            (21, 2, "dummy-other-project"),
+        ))
+    # Isolated temporary database; sessions are generated only for these dummy users.
+    return SimpleNamespace(
+        owner=1, other=2, project=11, second_project=12, other_project=21,
+        login=issue_session(1), second_login=issue_session(1), other_login=issue_session(2),
+    )
 
 
-def test_hash_owner_and_replay(accounts):
-    owner, other = accounts
-    ticket = sessions.issue_terminal_ticket(owner)
+def _issue(a):
+    return sessions.issue_terminal_ticket(a.owner, session_token=a.login, project_id=a.project)
+
+
+def _consume(a, ticket):
+    return sessions.consume_terminal_ticket(
+        a.owner, ticket, session_token=a.login, project_id=a.project
+    )
+
+
+def _ticket_count():
     with closing(connect()) as db:
-        row = db.execute("SELECT ticket_hash FROM terminal_tickets").fetchone()
+        return db.execute("SELECT COUNT(*) FROM terminal_tickets").fetchone()[0]
+
+
+def test_hash_owner_session_project_and_replay(accounts):
+    a = accounts
+    ticket = _issue(a)
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM terminal_tickets").fetchone()
         assert row["ticket_hash"] == sha256(ticket.encode("ascii")).hexdigest()
         assert row["ticket_hash"] != ticket
-    assert not sessions.consume_terminal_ticket(other, ticket)
-    assert sessions.consume_terminal_ticket(owner, ticket)
-    assert not sessions.consume_terminal_ticket(owner, ticket)
+        assert row["session_hash"] == sha256(a.login.encode("ascii")).hexdigest()
+        assert row["session_hash"] != a.login
+        assert row["project_id"] == a.project
+    assert not sessions.consume_terminal_ticket(
+        a.other, ticket, session_token=a.other_login, project_id=a.other_project
+    )
+    assert not sessions.consume_terminal_ticket(
+        a.owner, ticket, session_token=a.second_login, project_id=a.project
+    )
+    assert not sessions.consume_terminal_ticket(
+        a.owner, ticket, session_token=a.login, project_id=a.second_project
+    )
+    assert not sessions.consume_terminal_ticket(
+        a.owner, ticket, session_token=a.other_login, project_id=a.project
+    )
+    assert _ticket_count() == 1
+    assert _consume(a, ticket)
+    assert not _consume(a, ticket)
 
 
 def test_concurrent_consume_once(accounts):
-    owner, _ = accounts
-    ticket = sessions.issue_terminal_ticket(owner)
+    ticket = _issue(accounts)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(
-            lambda _: sessions.consume_terminal_ticket(owner, ticket), range(8)
-        ))
+        results = list(pool.map(lambda _: _consume(accounts, ticket), range(8)))
     assert sum(results) == 1
 
 
-def test_replaced_and_revoked(accounts):
-    owner, _ = accounts
-    old = sessions.issue_terminal_ticket(owner)
-    new = sessions.issue_terminal_ticket(owner)
+def test_replaced_across_sessions_and_explicitly_revoked(accounts):
+    a = accounts
+    old = _issue(a)
+    new = sessions.issue_terminal_ticket(
+        a.owner, session_token=a.second_login, project_id=a.second_project
+    )
     assert old != new
-    assert not sessions.consume_terminal_ticket(owner, old)
-    sessions.revoke_terminal_tickets(owner)
-    assert not sessions.consume_terminal_ticket(owner, new)
+    assert not _consume(a, old)
+    assert _ticket_count() == 1
+    sessions.revoke_terminal_tickets(a.owner)
+    assert not sessions.consume_terminal_ticket(
+        a.owner, new, session_token=a.second_login, project_id=a.second_project
+    )
 
 
 def test_expiry_boundary(accounts, monkeypatch):
-    owner, _ = accounts
-    monkeypatch.setattr(sessions.time, "time", lambda: 1000)
-    ticket = sessions.issue_terminal_ticket(owner)
+    ticket = _issue(accounts)
     monkeypatch.setattr(sessions.time, "time", lambda: 1060)
-    assert not sessions.consume_terminal_ticket(owner, ticket)
+    assert not _consume(accounts, ticket)
+    assert _ticket_count() == 0
+
+
+def test_ticket_capped_at_login_expiry(accounts, monkeypatch):
+    a = accounts
+    with closing(connect()) as db, db:
+        db.execute("UPDATE sessions SET expires=? WHERE token_hash=?",
+                   (1005, sha256(a.login.encode("ascii")).hexdigest()))
+    ticket = _issue(a)
     with closing(connect()) as db:
-        assert db.execute("SELECT COUNT(*) FROM terminal_tickets").fetchone()[0] == 0
+        assert db.execute("SELECT expires FROM terminal_tickets").fetchone()[0] == 1005
+    monkeypatch.setattr(sessions.time, "time", lambda: 1005)
+    assert not _consume(a, ticket)
+    assert _ticket_count() == 0
+    with pytest.raises(sessions.TerminalAuthorizationDenied):
+        _issue(a)
+
+
+def test_session_expiry_rechecked_at_consumption(accounts):
+    a = accounts
+    ticket = _issue(a)
+    with closing(connect()) as db, db:
+        db.execute("UPDATE sessions SET expires=? WHERE token_hash=?",
+                   (1000, sha256(a.login.encode("ascii")).hexdigest()))
+    assert not _consume(a, ticket)
+
+
+def test_logout_invalidation_cascades(accounts):
+    a = accounts
+    ticket = _issue(a)
+    # This is the existing logout primitive; no explicit ticket-revoke call.
+    revoke_session(a.login)
+    assert _ticket_count() == 0
+    assert not _consume(a, ticket)
+    with pytest.raises(sessions.TerminalAuthorizationDenied):
+        _issue(a)
+    assert sessions.issue_terminal_ticket(
+        a.owner, session_token=a.second_login, project_id=a.project
+    )
+
+
+def test_all_login_sessions_revoked(accounts):
+    a = accounts
+    ticket = _issue(a)
+    revoke_user_sessions(a.owner)
+    assert _ticket_count() == 0
+    assert not _consume(a, ticket)
+    with pytest.raises(sessions.TerminalAuthorizationDenied):
+        sessions.issue_terminal_ticket(a.owner, session_token=a.second_login, project_id=a.project)
+
+
+def test_project_delete_cascades(accounts):
+    a = accounts
+    ticket = _issue(a)
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM projects WHERE id=?", (a.project,))
+    assert _ticket_count() == 0
+    assert not _consume(a, ticket)
+    with pytest.raises(sessions.TerminalAuthorizationDenied):
+        _issue(a)
+
+
+def test_project_ownership_rechecked(accounts):
+    a = accounts
+    ticket = _issue(a)
+    with closing(connect()) as db, db:
+        db.execute("UPDATE projects SET user_id=? WHERE id=?", (a.other, a.project))
+    assert not _consume(a, ticket)
+    with pytest.raises(sessions.TerminalAuthorizationDenied):
+        _issue(a)
 
 
 def test_account_delete_cascades(accounts):
-    owner, _ = accounts
-    ticket = sessions.issue_terminal_ticket(owner)
+    a = accounts
+    ticket = _issue(a)
     with closing(connect()) as db, db:
-        db.execute("DELETE FROM users WHERE id=?", (owner,))
-    assert not sessions.consume_terminal_ticket(owner, ticket)
+        db.execute("DELETE FROM users WHERE id=?", (a.owner,))
+    assert _ticket_count() == 0
+    assert not _consume(a, ticket)
 
 
-@pytest.mark.parametrize("bad", ["", "x" * 500, "é" * 43, None])
+def test_unauthorized_context_denied_without_replacing_ticket(accounts):
+    a = accounts
+    ticket = _issue(a)
+    for user, login, project in (
+        (a.owner, a.login, a.other_project),
+        (a.owner, a.other_login, a.project),
+        (a.other, a.login, a.project),
+        (a.owner, a.login, 9999),
+        (a.owner, "x" * 64, a.project),
+        (a.owner, "", a.project),
+        (True, a.login, a.project),
+        (a.owner, a.login, 2**64),
+    ):
+        with pytest.raises(sessions.TerminalAuthorizationDenied):
+            sessions.issue_terminal_ticket(user, session_token=login, project_id=project)
+        assert not sessions.consume_terminal_ticket(
+            user, ticket, session_token=login, project_id=project
+        )
+    assert _consume(a, ticket)
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 500, "é" * 43, None, "!" * 43])
 def test_invalid_ticket(accounts, bad):
-    assert not sessions.consume_terminal_ticket(accounts[0], bad)
+    assert not _consume(accounts, bad)
+
+
+def test_legacy_unbound_tickets_invalidated(accounts):
+    a = accounts
+    # Simulate the old Phase 7 schema; migration must discard all unbound tickets.
+    legacy = "a" * 43
+    with closing(connect()) as db, db:
+        db.execute("DROP TABLE terminal_tickets")
+        db.execute("""
+            CREATE TABLE terminal_tickets (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                ticket_hash TEXT NOT NULL UNIQUE,
+                expires INTEGER NOT NULL
+            )
+        """)
+        db.execute("INSERT INTO terminal_tickets VALUES(?,?,?)",
+                   (a.owner, sha256(legacy.encode("ascii")).hexdigest(), 2000))
+    sessions.init_terminal_sessions()
+    sessions.init_terminal_sessions()
+    assert _ticket_count() == 0
+    assert not _consume(a, legacy)
+    assert _consume(a, _issue(a))
+
+
+def test_unbound_legacy_call_signature_denied(accounts):
+    with pytest.raises(TypeError):
+        sessions.issue_terminal_ticket(accounts.owner)
+    with pytest.raises(TypeError):
+        sessions.consume_terminal_ticket(accounts.owner, "a" * 43)
 
 
 @pytest.fixture
