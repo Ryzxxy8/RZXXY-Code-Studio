@@ -17,3 +17,22 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements.txt
       - run: pytest -q
+
+  docker-integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PYTHONPATH: .
+      RZXXY_LIVE_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Preload test image and resolve digest
+        run: |
+          docker pull python:3.12-alpine
+          echo "RZXXY_IMAGE_STANDARD=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-alpine)" >> "$GITHUB_ENV"
+      - run: pytest -q tests/test_live_docker.py
