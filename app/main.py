@@ -21,6 +21,8 @@ async def lifespan(app: FastAPI):
     init_recovery()
     from app.mfa import init_mfa
     init_mfa()
+    from app.terminal_sessions import init_terminal_sessions
+    init_terminal_sessions()
     yield
 
 app=FastAPI(title="RZXXY Code Studio Pro",version="0.4.0",lifespan=lifespan)
@@ -31,6 +33,8 @@ from app.mfa import router as mfa_router, require_factor
 app.include_router(mfa_router)
 from app.execution import router as execution_router
 app.include_router(execution_router)
+from app.terminal import router as terminal_router
+app.include_router(terminal_router)
 app.mount("/static",StaticFiles(directory=static),name="static")
 
 @app.middleware("http")
