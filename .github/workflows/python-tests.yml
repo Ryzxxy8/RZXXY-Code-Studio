@@ -71,3 +71,32 @@ jobs:
       - run: bash tests/gateway_tls_integration.sh
       - run: bash -n tests/real_kata_validation.sh
       - run: docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check rules /etc/prometheus/worker-alerts.yml
+
+  phase7-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Require Docker for live gateway tests
+        run: docker info >/dev/null
+      - name: Terminal tickets, sandbox policy, package integrity and staging gateway locks
+        run: >-
+          pytest -q -ra --strict-markers
+          tests/test_terminal_lock.py
+          tests/test_terminal_sessions.py
+          tests/test_packages.py
+          tests/test_phase7_security.py
+      - name: Validate production TLS, terminal locks and gateway log privacy
+        run: |
+          bash -n tests/gateway_tls_integration.sh
+          bash tests/gateway_tls_integration.sh
