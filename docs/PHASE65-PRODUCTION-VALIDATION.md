@@ -3,7 +3,7 @@
 ## Dedicated-host gate
 The production API remains closed. Do not run untrusted public PRs on a self-hosted runner.
 Install and register Kata on a disposable Linux KVM host, use an approved digest-pinned image,
-stop/drain any worker, confirm no other containers, and run:
+install the systemd worker wrapper but stop/drain it, confirm no other containers, and run locally with the default Unix Docker socket. The script acquires the worker's exclusive lock and validates the stopped service and exact synthetic orphan ID:
 ```sh
 RZXXY_DISPOSABLE_KATA_HOST=YES RZXXY_IMAGE_STANDARD=your-image@sha256:your-digest bash tests/real_kata_validation.sh
 ```
@@ -23,9 +23,7 @@ This profile deliberately overwrites incoming forwarded headers and does not tru
 load balancer or caller-supplied client IP. For a terminating load balancer design,
 require an explicitly verified trust CIDR and independently test spoofing; do not reuse
 this profile unchanged. Worker endpoints must be private; when crossing hosts use
-verified TLS as required by production backend. The public execution route is separately
-denied by nginx and the application's existing production gate. Run with
-RZXXY_PRODUCTION=true. No public execution toggle is introduced. Check TLS renewal,
+verified TLS as required by production backend. Both public execution routes are denied by nginx and unconditionally disabled in the application regardless of production flag, legacy runner flag, or worker credentials. The profiles endpoint advertises disabled. Run with RZXXY_PRODUCTION=true for the other production controls. Dedicated worker testing must remain loopback/private, token authenticated and never proxied publicly. No public execution toggle is introduced. Check TLS renewal,
 header behavior, and direct-port bypass prevention before deployment.
 
 ## Monitoring setup
@@ -36,11 +34,11 @@ worker machine (or private protected telemetry path); bind both to loopback. Exa
 prometheus --config.file=deploy/monitoring/prometheus.yml --web.listen-address=127.0.0.1:9090.
 Configure an authorized Alertmanager receiver before rollout; no external receiver or
 secret is committed. Scrape worker metrics via loopback and watch the supplied alerts.
-Counters reset on restart. Forward nginx safe JSON access logs and worker security
+Counters reset on restart. Worker /ready reports 503 after uncertain cleanup; an in-memory flag plus /run/rzxxy-worker.quarantine marker blocks new jobs. The production wrapper holds the exclusive lock, reconciles and verifies absence before removing the marker and starting a new process. If the marker cannot be written, the running process remains closed; all service starts must still go through the wrapper. Operators should inspect the daemon and service logs before restart. Forward nginx safe JSON access logs and worker security
 logs to a restricted log collector. Alert on gateway 5xx/latency, 401/429 spikes,
 certificate expiration, Redis health, and test actual delivery with operators;
 these deployment integrations and retention policies remain site-specific.
-Never record request bodies, query strings, code, authorization headers or tokens.
+All direct-edge servers use the same privacy-minimized JSON access log; query strings, paths, bodies and authorization are excluded. Nginx critical error logs cannot guarantee URI redaction; route to restricted private storage and use downstream allowlisting/redaction before broader access. Avoid credentials or secrets in URLs. Never intentionally record request bodies, query strings, code, authorization headers or tokens.
 
 ## Done gates
 - [ ] Hosted Python, Docker, Redis, staging gateway, TLS and monitoring checks pass
