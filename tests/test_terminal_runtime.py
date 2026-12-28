@@ -214,3 +214,36 @@ def test_live_kata_terminal_opt_in():
     assert result.reason == "exited" and result.exit_code == 0
     assert b"phase71-kata-ok" in result.output
     assert not terminal.is_quarantined()
+
+
+def test_disconnect_after_create_releases_slot(supervisor, monkeypatch):
+    disconnected = threading.Event()
+
+    def create(plan):
+        supervisor.created.append(plan.name)
+        disconnected.set()
+
+    monkeypatch.setattr(terminal, "_create_terminal", create)
+    monkeypatch.setattr(terminal, "_attach_terminal", lambda *_: pytest.fail("attached"))
+    result = terminal._run_terminal_session(b"", disconnected)
+    assert result.reason == "disconnected"
+    assert supervisor.removed == supervisor.created == [supervisor.plan.name]
+    assert not supervisor.quarantined
+    assert supervisor.main.slots.acquire(False)
+    supervisor.main.slots.release()
+
+
+def test_create_timeout_blocks_retry_until_recovery(supervisor, monkeypatch):
+    def timeout(plan):
+        supervisor.created.append(plan.name)
+        raise subprocess.TimeoutExpired("docker", terminal.CONTROL_TIMEOUT)
+
+    monkeypatch.setattr(terminal, "_create_terminal", timeout)
+    with pytest.raises(terminal.TerminalUnavailable, match="unavailable"):
+        terminal._run_terminal_session(b"", threading.Event())
+    assert supervisor.removed == supervisor.quarantined == [supervisor.plan.name]
+    with pytest.raises(terminal.TerminalUnavailable, match="quarantined"):
+        terminal._run_terminal_session(b"", threading.Event())
+    assert supervisor.created == [supervisor.plan.name]
+    assert supervisor.main.slots.acquire(False)
+    supervisor.main.slots.release()
