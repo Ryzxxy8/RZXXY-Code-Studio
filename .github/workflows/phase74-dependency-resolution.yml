@@ -1,0 +1,49 @@
+name: Phase 7.4 Dependency Resolution
+on:
+  push:
+    branches: ['feat/phase74-cache-security-hardening']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Resolve candidate
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/resolver
+          /tmp/resolver/bin/pip install pip-tools==7.7.0 pip-audit==2.10.1
+          mkdir -p /tmp/candidate
+          cp requirements.txt /tmp/candidate/requirements.txt
+          printf '\nhttpx2\n' >> /tmp/candidate/requirements.txt
+          cd /tmp/candidate
+          /tmp/resolver/bin/pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
+          /tmp/resolver/bin/pip-audit --require-hashes -r requirements.lock
+      - name: Verify candidate installation and compatibility
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/candidate-env
+          /tmp/candidate-env/bin/pip install --require-hashes -r /tmp/candidate/requirements.lock
+          /tmp/candidate-env/bin/pip check
+          /tmp/candidate-env/bin/python -c 'from fastapi.testclient import TestClient; from fastapi import FastAPI; assert TestClient(FastAPI()).get("/").status_code == 404' 
+          /tmp/candidate-env/bin/python -m pytest -q -rs -W error::starlette.exceptions.StarletteDeprecationWarning
+      - name: Generate integrity manifest
+        run: |
+          cd /tmp/candidate
+          sha256sum requirements.txt requirements.lock > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phase74-dependency-candidate
+          path: /tmp/candidate/
+          if-no-files-found: error
+          retention-days: 7
