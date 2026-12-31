@@ -1,0 +1,40 @@
+name: Studio cache audit
+on:
+  push:
+    branches: [feat/code-studio-cache-audit-00be39f]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch complete branch and tag histories without submodules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q
+          gh auth setup-git
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-recurse-submodules --tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git checkout -q --detach "$GITHUB_SHA"
+          git merge-base --is-ancestor 00be39ff09fc1a8ce06ccdead7e8fe95230a94d6 HEAD
+          git diff --exit-code 00be39ff09fc1a8ce06ccdead7e8fe95230a94d6 HEAD -- . ':(exclude).next' ':(exclude).gitignore' ':(exclude).github/workflows/studio-cache-audit.yml'
+          test -z "$(git ls-files -- .next)"
+          git check-ignore -q .next/cache/test
+          git rev-list --all --count
+      - name: Audit locked dependencies without installing packages
+        run: npm audit --ignore-scripts --audit-level=high
+      - name: Scan history and working tree with redaction
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          GOBIN="$RUNNER_TEMP" go install github.com/zricethezav/gitleaks/v8@v8.24.3
+          cd "$GITHUB_WORKSPACE"
+          status=0
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --ignore-gitleaks-allow --log-opts="--all --full-history" . || status=1
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --ignore-gitleaks-allow . || status=1
+          exit "$status"
