@@ -19,12 +19,10 @@ jobs:
           python-version: '3.12'
       - name: Install audit and lock tools
         run: python -m pip install pip-audit==2.10.1 pip-tools==7.7.0
-      - name: Generate candidate hash lock
-        run: pip-compile --generate-hashes --output-file=/tmp/requirements.lock requirements.txt
       - name: Audit resolved dependencies
-        run: pip-audit --require-hashes -r /tmp/requirements.lock
-      - name: Verify candidate lock installation
+        run: pip-audit --require-hashes -r requirements.lock
+      - name: Verify committed lock installation
         run: |
           python -m venv /tmp/locked-env
-          /tmp/locked-env/bin/python -m pip install --require-hashes -r /tmp/requirements.lock
+          /tmp/locked-env/bin/python -m pip install --require-hashes -r requirements.lock
           /tmp/locked-env/bin/python -m pip check
