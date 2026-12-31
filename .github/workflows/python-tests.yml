@@ -12,13 +12,14 @@ jobs:
     env:
       PYTHONPATH: .
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: python -m pip install --upgrade pip
-      - run: pip install -r requirements.txt
-      - run: pytest -q
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - run: pytest -q -rs
 
   docker-integration:
     runs-on: ubuntu-latest
@@ -28,11 +29,13 @@ jobs:
       PYTHONPATH: .
       RZXXY_LIVE_DOCKER: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: python -m pip install --require-hashes -r requirements.lock
       - name: Preload test image and resolve digest
         run: |
           docker pull python:3.12-alpine
@@ -51,23 +54,29 @@ jobs:
       PYTHONPATH: .
       RZXXY_TEST_REDIS: redis://localhost:6379/0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: python -m pip install --require-hashes -r requirements.lock
       - run: pytest -q tests/test_production_security.py
 
   gateway-integration:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - run: bash tests/gateway_integration.sh
 
   phase65-validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - run: bash tests/gateway_tls_integration.sh
       - run: bash -n tests/real_kata_validation.sh
       - run: docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check rules /etc/prometheus/worker-alerts.yml
@@ -80,13 +89,13 @@ jobs:
     env:
       PYTHONPATH: .
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: python -m pip install --require-hashes -r requirements.lock
       - name: Require Docker for live gateway tests
         run: docker info >/dev/null
       - name: Terminal tickets, sandbox policy, package integrity and staging gateway locks
