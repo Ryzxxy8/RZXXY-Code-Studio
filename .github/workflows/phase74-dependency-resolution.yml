@@ -25,7 +25,7 @@ jobs:
           /tmp/resolver/bin/pip install pip-tools==7.7.0 pip-audit==2.10.1
           mkdir -p /tmp/candidate
           cp requirements.txt /tmp/candidate/requirements.txt
-          printf '\nhttpx2\n' >> /tmp/candidate/requirements.txt
+          grep -Eq '^httpx2([<>=!~ ]|$)' /tmp/candidate/requirements.txt || printf '\nhttpx2\n' >> /tmp/candidate/requirements.txt
           cd /tmp/candidate
           /tmp/resolver/bin/pip-compile --generate-hashes --output-file=requirements.lock requirements.txt
           /tmp/resolver/bin/pip-audit --require-hashes -r requirements.lock
@@ -41,7 +41,7 @@ jobs:
         run: |
           cd /tmp/candidate
           sha256sum requirements.txt requirements.lock > SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: phase74-dependency-candidate
           path: /tmp/candidate/
