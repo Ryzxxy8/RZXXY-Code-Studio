@@ -7,6 +7,19 @@ openssl req -x509 -nodes -days 1 -newkey rsa:2048 -subj /CN=studio.example -adde
 docker network create "$net" >/dev/null
 docker run -d --name "$backend" --network "$net" --network-alias backend python:3.12-alpine python -m http.server 8000 >/dev/null
 docker run -d --name "$gateway" --network "$net" -p 127.0.0.1:18443:8443 -p 127.0.0.1:18081:8080 -v "$PWD/deploy/nginx.production.conf:/etc/nginx/conf.d/default.conf:ro" -v "$tmp:/etc/nginx/tls:ro" nginx:alpine >/dev/null
+# Wait for the backend HTTP server before exercising the TLS gateway.
+# Fail closed if the backend never becomes ready.
+docker exec "$backend" python -c 'import time, urllib.request
+for attempt in range(30):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1) as response:
+            if response.status == 200:
+                break
+    except OSError:
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit("Backend readiness check failed")'
 docker exec "$gateway" nginx -t
 curl --noproxy '*' --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS --cacert "$tmp/fullchain.pem" --resolve studio.example:18443:127.0.0.1 https://studio.example:18443/ > /dev/null
 curl --noproxy '*' -fsSI --cacert "$tmp/fullchain.pem" --resolve studio.example:18443:127.0.0.1 https://studio.example:18443/ | grep -qi '^strict-transport-security:'
